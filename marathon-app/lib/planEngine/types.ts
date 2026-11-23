@@ -103,6 +103,12 @@ export interface GoalInput {
    * engine chooses evenly spread days itself (the original behaviour).
    */
   runDays?: DayOfWeek[];
+  /**
+   * The days the runner wants their quality (tempo or interval) runs on, among runDays and never the long-run
+   * day. The rest of runDays are easy runs. Only used together with runDays. When absent, or when a week has
+   * more hard sessions than days given, the engine places them itself (away from the long run and each other).
+   */
+  qualityDays?: DayOfWeek[];
   historicalContext?: HistoricalContext;
   /** When the plan begins - see StartOn. Not stored on the goal: it only matters when a plan is generated. */
   startOn?: StartOn;

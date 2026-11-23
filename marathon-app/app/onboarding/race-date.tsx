@@ -96,6 +96,7 @@ export default function RaceDate() {
       trainingDaysPerWeek: answers.trainingDaysPerWeek,
       longRunDay: answers.longRunDay,
       runDays: answers.runDays,
+      qualityDays: answers.qualityDays,
       // Logged runs outrank the runner's answers, unless they tapped "Use my number".
       historicalContext: useEnteredNumber ? undefined : historicalContext,
       startOn,
@@ -115,6 +116,7 @@ export default function RaceDate() {
             trainingDaysPerWeek: answers.trainingDaysPerWeek,
             longRunDay: answers.longRunDay,
             runDays: answers.runDays,
+            qualityDays: answers.qualityDays,
             historicalContext: useEnteredNumber ? undefined : historicalContext,
           }
         : null,

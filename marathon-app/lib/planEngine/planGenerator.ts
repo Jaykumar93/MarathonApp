@@ -252,6 +252,7 @@ export function generatePlan(input: GoalInput): GenerateResult {
   // The runner's own days, when given: sessions only fall on these, and their number is the days per week.
   const runDays = input.runDays && input.runDays.length > 0 ? normalizeRunDays(input.runDays, input.longRunDay) : undefined;
   const trainingDays = runDays ? runDays.length : input.trainingDaysPerWeek;
+  const chosenQualityDays = runDays ? input.qualityDays : undefined;
   // A week of the smallest sessions that still teach something is the lowest a plan can sensibly start
   // from: a very low reported base would otherwise give a flat plan of tiny runs until the ramp caught up.
   const smallestWeekKm =
@@ -288,7 +289,7 @@ export function generatePlan(input: GoalInput): GenerateResult {
     const introGated = week <= introWeeks;
 
     const types = getSessionTypesForWeek(trainingDays, phase, category, introGated);
-    let placedDays = placeSessionsOnDays(types, input.longRunDay, runDays);
+    let placedDays = placeSessionsOnDays(types, input.longRunDay, runDays, chosenQualityDays);
     placedDays = applyBackToBackIfApplicable(
       placedDays,
       input.longRunDay,

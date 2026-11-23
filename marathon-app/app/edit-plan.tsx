@@ -10,6 +10,7 @@ import {
   hasUsableLoggedVolume,
   estimateReadiness,
   defaultRunDays,
+  reconcileQualityDays,
   generatePlan,
   type DayOfWeek,
   type ExperienceLevel,
@@ -92,6 +93,7 @@ export default function EditPlan() {
   const [calibrationDistanceKm, setCalibrationDistanceKm] = useState<number | undefined>();
   const [customCalibrationDistance, setCustomCalibrationDistance] = useState("");
   const [runDays, setRunDays] = useState<DayOfWeek[]>([]);
+  const [qualityDays, setQualityDays] = useState<DayOfWeek[]>([]);
   const [longRunDay, setLongRunDay] = useState<DayOfWeek | undefined>();
   // The number of days you run is the number of days you picked.
   const trainingDaysPerWeek = runDays.length || undefined;
@@ -129,7 +131,10 @@ export default function EditPlan() {
     setCalibrationTime(goal.calibration_race_time_seconds ? formatHms(goal.calibration_race_time_seconds) : "");
     setCalibrationDistanceKm(goal.calibration_race_distance_km ?? undefined);
     // Goals made before run days existed keep their count: show the days the plan engine spread them over.
-    setRunDays(goal.run_days && goal.run_days.length > 0 ? goal.run_days : defaultRunDays(goal.training_days_per_week, goal.long_run_day));
+    const seededRunDays = goal.run_days && goal.run_days.length > 0 ? goal.run_days : defaultRunDays(goal.training_days_per_week, goal.long_run_day);
+    setRunDays(seededRunDays);
+    // Goals made before quality days could be chosen show the days the engine would have used.
+    setQualityDays(reconcileQualityDays(seededRunDays, goal.long_run_day, goal.quality_days ?? undefined));
     setLongRunDay(goal.long_run_day);
     setRaceLocationCity(goal.race_location_name ?? "");
     setLongestRunBucket(longestRunBucketForKm(goal.longest_recent_run_km));
@@ -224,6 +229,7 @@ export default function EditPlan() {
       trainingDaysPerWeek,
       longRunDay,
       runDays,
+      qualityDays,
       historicalContext: useEnteredNumber ? undefined : historicalContext,
       startOn,
     };
@@ -246,6 +252,7 @@ export default function EditPlan() {
     trainingDaysPerWeek,
     longRunDay,
     runDays,
+    qualityDays,
   ]);
 
   // When the logged runs and the number typed disagree (typed is higher), the runner chooses which to use.
@@ -284,10 +291,11 @@ export default function EditPlan() {
             trainingDaysPerWeek,
             longRunDay,
             runDays,
+            qualityDays,
             historicalContext: useEnteredNumber ? undefined : historicalContext,
           }
         : null,
-    [raceDistanceKm, experienceLevel, weeklyMileage, calibrationTime, calibrationDistanceKm, trainingDaysPerWeek, longRunDay, runDays, historicalContext, useEnteredNumber]
+    [raceDistanceKm, experienceLevel, weeklyMileage, calibrationTime, calibrationDistanceKm, trainingDaysPerWeek, longRunDay, runDays, qualityDays, historicalContext, useEnteredNumber]
   );
 
   // Computed here (not just at save time) so the warnings shown before
@@ -460,12 +468,14 @@ export default function EditPlan() {
         <RunDaysPicker
           runDays={runDays}
           longRunDay={longRunDay}
-          onChange={(days, long) => {
+          qualityDays={qualityDays}
+          onChange={(days, long, quality) => {
             setRunDays(days);
             setLongRunDay(long);
+            setQualityDays(quality);
           }}
         />
-        {runDaysSummary(runDays, longRunDay) && <Text style={[styles.fieldLabel, styles.fieldGap]}>{runDaysSummary(runDays, longRunDay)}</Text>}
+        {runDaysSummary(runDays, longRunDay, qualityDays) && <Text style={[styles.fieldLabel, styles.fieldGap]}>{runDaysSummary(runDays, longRunDay, qualityDays)}</Text>}
       </Card>
 
       <SectionLabel>RACE DATE</SectionLabel>

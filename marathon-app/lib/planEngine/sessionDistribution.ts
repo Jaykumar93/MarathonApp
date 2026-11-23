@@ -89,6 +89,37 @@ export function defaultRunDays(trainingDaysPerWeek: number, longRunDay: DayOfWee
     .map((d) => d.day);
 }
 
+/** How many hard (tempo or interval) sessions a full training week of this many run days holds. */
+export function qualityCountForDays(runDayCount: number): number {
+  return getSessionTypesForWeek(runDayCount, "build", "marathon", false).filter((t) => t === "tempo" || t === "interval").length;
+}
+
+/**
+ * The quality days the engine would pick itself for these run days: the same placement as when none are
+ * chosen. Shown as the starting choice, and for plans made before quality days could be chosen.
+ */
+export function defaultQualityDays(runDays: DayOfWeek[], longRunDay: DayOfWeek): DayOfWeek[] {
+  const days = normalizeRunDays(runDays, longRunDay);
+  const types = getSessionTypesForWeek(days.length, "build", "marathon", false);
+  return placeOnChosenDays(types, longRunDay, days)
+    .filter((d) => d.type === "tempo" || d.type === "interval")
+    .map((d) => d.day);
+}
+
+/**
+ * Keeps a runner's quality-day choice valid when their run days or long-run day change: only days they still
+ * run on and that are not the long run, and exactly as many as a week holds (falling back to the engine's own
+ * pick when the choice no longer fits).
+ */
+export function reconcileQualityDays(runDays: DayOfWeek[], longRunDay: DayOfWeek, current: DayOfWeek[] | undefined): DayOfWeek[] {
+  const days = normalizeRunDays(runDays, longRunDay);
+  const wanted = qualityCountForDays(days.length);
+  const kept = DAY_ORDER.filter((d) => (current ?? []).includes(d) && days.includes(d) && d !== longRunDay);
+  if (wanted === 0) return [];
+  if (kept.length === wanted) return kept;
+  return defaultQualityDays(days, longRunDay);
+}
+
 const cyclicDistance = (a: number, b: number) => {
   const d = Math.abs(a - b);
   return Math.min(d, 7 - d);
@@ -98,9 +129,10 @@ const cyclicDistance = (a: number, b: number) => {
  * Places the week's sessions on the days the runner chose: the long run on their long-run day, the
  * hard sessions (tempo, interval) on the chosen days that are farthest from the long run and from
  * each other, and the easy runs on whatever is left, nearest the long run first (a recovery run
- * the day after it).
+ * the day after it). When the runner picked their quality days, the week's hard sessions go there first
+ * (in week order); any hard session left over is placed by the rule above.
  */
-function placeOnChosenDays(types: SessionType[], longRunDay: DayOfWeek, runDays: DayOfWeek[]): PlacedDay[] {
+function placeOnChosenDays(types: SessionType[], longRunDay: DayOfWeek, runDays: DayOfWeek[], qualityDays?: DayOfWeek[]): PlacedDay[] {
   const longIndex = DAY_ORDER.indexOf(longRunDay);
   const placements = new Map<number, SessionType>([[longIndex, "long"]]);
   const free = runDays.map((d) => DAY_ORDER.indexOf(d)).filter((i) => i !== longIndex);
@@ -110,8 +142,19 @@ function placeOnChosenDays(types: SessionType[], longRunDay: DayOfWeek, runDays:
   const easy = others.filter((t) => t !== "tempo" && t !== "interval");
 
   const hardDays: number[] = [];
+  const chosen = (qualityDays ?? [])
+    .map((d) => DAY_ORDER.indexOf(d))
+    .filter((i, at, all) => i !== longIndex && free.includes(i) && all.indexOf(i) === at)
+    .sort((a, b) => a - b);
   for (const type of hard) {
     if (free.length === 0) break;
+    const picked = chosen.shift();
+    if (picked !== undefined) {
+      free.splice(free.indexOf(picked), 1);
+      placements.set(picked, type);
+      hardDays.push(picked);
+      continue;
+    }
     let bestAt = 0;
     let bestScore = -1;
     free.forEach((day, at) => {
@@ -142,8 +185,8 @@ function placeOnChosenDays(types: SessionType[], longRunDay: DayOfWeek, runDays:
  * through the week (starting the day after the long run) so hard sessions
  * aren't clustered by construction; unused days are 'rest'.
  */
-export function placeSessionsOnDays(types: SessionType[], longRunDay: DayOfWeek, runDays?: DayOfWeek[]): PlacedDay[] {
-  if (runDays && runDays.length > 0) return placeOnChosenDays(types, longRunDay, runDays);
+export function placeSessionsOnDays(types: SessionType[], longRunDay: DayOfWeek, runDays?: DayOfWeek[], qualityDays?: DayOfWeek[]): PlacedDay[] {
+  if (runDays && runDays.length > 0) return placeOnChosenDays(types, longRunDay, runDays, qualityDays);
   // The engine's own spread decides WHICH days are run; what is run on each is then placed by the same
   // rules as chosen days (hard sessions away from the long run and from each other).
   const days = spreadPlacement(types, longRunDay)

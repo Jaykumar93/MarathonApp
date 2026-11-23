@@ -141,6 +141,17 @@ The runner used to give a count ("4 days") and a long-run weekday, and the engin
 - The match offer appears on the run summary only (not as a notification on import); the swap is within the week only.
 - Not seen running in the app: the browser could not open the local preview.
 
+## 3k. Choose your quality-run days (added 2026-11-23, at the user's request)
+
+Like the long-run day, the runner now chooses which of their run days hold the quality (tempo or interval) runs; the rest are easy runs.
+
+- **Engine**: `GoalInput.qualityDays` (only with `runDays`; never the long-run day). The week's hard sessions go on those days first, in week order (the first gets the tempo, the second the interval); a hard session left over is placed by the existing rule (away from the long run and from each other). Days that are not run days, or are the long-run day, are ignored. Without `qualityDays` the plan is unchanged (tested).
+- **How many**: a week holds 1 quality run for 2 to 4 run days, 2 for 5 to 7, none for 1 (`qualityCountForDays`). The picker asks for exactly that many; `reconcileQualityDays` keeps the choice valid when run days or the long-run day change and falls back to the engine's own pick (`defaultQualityDays`) when it no longer fits.
+- **Storage**: new nullable `goals.quality_days text[]` (migration `20261123100000_goal_quality_days.sql`, **not applied yet**; run `supabase db push`). Until then `lib/data/goals.ts` saves goals without it. Older goals show the days the engine would have used.
+- **UI**: a third row in `RunDaysPicker` ("Which day is your quality run?", the run days except the long run) on onboarding step 4 and in Edit plan, with a plain warning (not a block) when a hard run is the day before the long run or two are back to back. The summary line names the quality day.
+- **Tests**: `runDays.test.ts` (placement on chosen days, two quality days, ignored invalid days, a generated plan, unchanged without a choice, the helpers). Whole suite green, `tsc` clean.
+- **Not seen running**: the browser pane would not open the local preview this time, so the new row was not checked visually (it is in the dev gallery).
+
 ## 4. Deviations from the design
 
 - **Health data stays at step 5**, not step 2. Choosing a source in onboarding only records a preference (nothing is imported there), so it cannot pre-fill anything. Pre-filling uses runs already logged. This is the smaller alternative named in D5.

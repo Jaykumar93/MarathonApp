@@ -1,5 +1,5 @@
 import { generatePlan } from "../planGenerator";
-import { defaultRunDays, getSessionTypesForWeek, normalizeRunDays, placeSessionsOnDays } from "../sessionDistribution";
+import { defaultQualityDays, defaultRunDays, getSessionTypesForWeek, normalizeRunDays, placeSessionsOnDays, qualityCountForDays, reconcileQualityDays } from "../sessionDistribution";
 import { startOptions } from "../startOptions";
 import { DAY_ORDER, DayOfWeek, GoalInput, HALF_MARATHON_KM } from "../types";
 
@@ -135,5 +135,70 @@ describe("generatePlan with run days", () => {
     const { firstRunDate } = startOptions(base, THURSDAY);
     expect(firstRunDate).toBeDefined();
     expect(["mon", "wed"]).toContain(weekday(firstRunDate!)); // a normal run, on a chosen day, not the long run
+  });
+});
+
+describe("choosing the quality days", () => {
+  it("puts the week's hard session on the day the runner chose", () => {
+    const types = getSessionTypesForWeek(4, "build", "marathon", false); // long, easy, easy, interval
+    const placed = placeSessionsOnDays(types, "sun", ["mon", "wed", "fri", "sun"], ["wed"]);
+    expect(placed.find((d) => d.type === "interval")!.day).toBe("wed");
+    expect(placed.filter((d) => d.type === "easy").map((d) => d.day).sort()).toEqual(["fri", "mon"]);
+  });
+
+  it("with two hard sessions, uses the two chosen days in week order", () => {
+    const types = getSessionTypesForWeek(5, "build", "marathon", false); // long, easy, easy, tempo, interval
+    const placed = placeSessionsOnDays(types, "sun", ["mon", "tue", "thu", "sat", "sun"], ["thu", "tue"]);
+    expect(placed.find((d) => d.day === "tue")!.type).toBe("tempo");
+    expect(placed.find((d) => d.day === "thu")!.type).toBe("interval");
+    expect(placed.find((d) => d.day === "sun")!.type).toBe("long");
+  });
+
+  it("ignores a quality day that is the long-run day or not a run day, and places the session itself", () => {
+    const types = getSessionTypesForWeek(4, "build", "marathon", false);
+    const placed = placeSessionsOnDays(types, "sun", ["mon", "wed", "fri", "sun"], ["sun", "tue"]);
+    expect(placed.find((d) => d.day === "sun")!.type).toBe("long");
+    expect(placed.filter((d) => d.type === "interval")).toHaveLength(1);
+    expect(["mon", "wed", "fri"]).toContain(placed.find((d) => d.type === "interval")!.day);
+  });
+
+  it("a generated plan schedules every quality run on the chosen day", () => {
+    const p = plan({ runDays: ["tue", "thu", "sat", "sun"], longRunDay: "sun", qualityDays: ["thu"], startOn: "today" });
+    const hard = p.sessions.filter((s) => s.weekNumber >= 1 && s.weekNumber < p.totalWeeks && (s.sessionType === "tempo" || s.sessionType === "interval"));
+    expect(hard.length).toBeGreaterThan(0);
+    for (const s of hard) expect(weekday(s.sessionDate)).toBe("thu");
+  });
+
+  it("without chosen quality days the plan is what it was", () => {
+    const a = plan({ runDays: ["tue", "thu", "sat", "sun"], longRunDay: "sun" });
+    const b = plan({ runDays: ["tue", "thu", "sat", "sun"], longRunDay: "sun", qualityDays: [] });
+    expect(b.sessions.map((s) => [s.sessionDate, s.sessionType])).toEqual(a.sessions.map((s) => [s.sessionDate, s.sessionType]));
+  });
+});
+
+describe("quality-day helpers", () => {
+  it("count the hard sessions a week holds by run days", () => {
+    expect(qualityCountForDays(1)).toBe(0);
+    expect(qualityCountForDays(3)).toBe(1);
+    expect(qualityCountForDays(4)).toBe(1);
+    expect(qualityCountForDays(5)).toBe(2);
+  });
+
+  it("reconcile keeps a valid choice and falls back to the engine's pick when it no longer fits", () => {
+    expect(reconcileQualityDays(["tue", "thu", "sun"], "sun", ["thu"])).toEqual(["thu"]);
+    // the chosen day stopped being a run day
+    expect(reconcileQualityDays(["mon", "wed", "sun"], "sun", ["thu"])).toHaveLength(1);
+    // the chosen day became the long run
+    expect(reconcileQualityDays(["tue", "thu", "sun"], "thu", ["thu"])).not.toContain("thu");
+    // too few chosen for a five-day week
+    expect(reconcileQualityDays(["mon", "tue", "thu", "sat", "sun"], "sun", ["tue"])).toHaveLength(2);
+    // one run day holds no quality run
+    expect(reconcileQualityDays(["sun"], "sun", ["sun"])).toEqual([]);
+  });
+
+  it("the default quality days are where the engine puts its hard sessions", () => {
+    const days = defaultQualityDays(["tue", "thu", "sat"], "sat");
+    expect(days).toHaveLength(1);
+    expect(["tue", "thu"]).toContain(days[0]);
   });
 });

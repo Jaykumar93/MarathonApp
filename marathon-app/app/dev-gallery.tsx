@@ -43,6 +43,7 @@ export default function DevGallery() {
   const [startOn, setStartOn] = useState<StartOn>("first_run");
   const [gRunDays, setGRunDays] = useState<import("../lib/planEngine").DayOfWeek[]>(["tue", "thu", "sat"]);
   const [gLong, setGLong] = useState<import("../lib/planEngine").DayOfWeek | undefined>("sat");
+  const [gQuality, setGQuality] = useState<import("../lib/planEngine").DayOfWeek[]>(["tue"]);
   const [planWeeks, setPlanWeeks] = useState<number | undefined>(undefined);
   const [source, setSource] = useState<FitnessSource>("logged");
   // Plays the "Building your plan" screen on a timer so its bar and finish can be watched.
@@ -140,8 +141,8 @@ export default function DevGallery() {
 
       <Text style={[styles.label, { color: colors.textDim }]}>PICKERS</Text>
       <View style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.cardLine, gap: 14 }]}>
-        <RunDaysPicker runDays={gRunDays} longRunDay={gLong} onChange={(d, l) => { setGRunDays(d); setGLong(l); }} />
-        <Text style={{ color: colors.textDim }}>{runDaysSummary(gRunDays, gLong)}</Text>
+        <RunDaysPicker runDays={gRunDays} longRunDay={gLong} qualityDays={gQuality} onChange={(d, l, q) => { setGRunDays(d); setGLong(l); setGQuality(q); }} />
+        <Text style={{ color: colors.textDim }}>{runDaysSummary(gRunDays, gLong, gQuality)}</Text>
         <PlanLengthPicker weeksNeeded={14} startOn={startOn} input={{ raceDistanceKm: 21.0975, trainingDaysPerWeek: 4, longRunDay: "sat", runDays: ["tue", "thu", "sat", "sun"], experienceLevel: "intermediate" }} value={planWeeks} onChange={(w, d) => { setPlanWeeks(w); setRaceDate(d); }} />
         <CalendarField label="Race date (or pick your own on the calendar)" value={raceDate} minDate={todayIso()} rangeStart={todayIso()} onChange={(d) => { setRaceDate(d); setPlanWeeks(undefined); }} />
         <FitnessSourceChoice loggedKm={18} enteredKm={30} unit="km" value={source} onChange={setSource} />

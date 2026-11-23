@@ -20,6 +20,8 @@ export interface OnboardingAnswers {
   longRunDay?: DayOfWeek;
   /** The weekdays the runner chose to run on, including longRunDay. */
   runDays?: DayOfWeek[];
+  /** The days the runner chose for quality runs, among runDays (never the long-run day). */
+  qualityDays?: DayOfWeek[];
   raceLat?: number;
   raceLon?: number;
   raceLocationName?: string;

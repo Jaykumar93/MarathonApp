@@ -25,6 +25,8 @@ export interface GoalRow {
   long_run_day: DayOfWeek;
   /** The weekdays the runner chose (migration 20261120100000). Null/absent for goals made from a count alone. */
   run_days?: DayOfWeek[] | null;
+  /** The days the runner chose for quality runs (migration 20261123100000). Null/absent for goals made before it. */
+  quality_days?: DayOfWeek[] | null;
   race_lat: number | null;
   race_lon: number | null;
   race_location_name: string | null;
@@ -47,6 +49,7 @@ export interface CreateGoalInput {
   trainingDaysPerWeek: number;
   longRunDay: DayOfWeek;
   runDays?: DayOfWeek[];
+  qualityDays?: DayOfWeek[];
   raceLat?: number;
   raceLon?: number;
   raceLocationName?: string;
@@ -67,14 +70,15 @@ function goalInputToRow(input: CreateGoalInput) {
     training_days_per_week: input.trainingDaysPerWeek,
     long_run_day: input.longRunDay,
     run_days: input.runDays && input.runDays.length > 0 ? input.runDays : null,
+    quality_days: input.qualityDays && input.qualityDays.length > 0 ? input.qualityDays : null,
     race_lat: input.raceLat ?? null,
     race_lon: input.raceLon ?? null,
     race_location_name: input.raceLocationName ?? null,
   };
 }
 
-/** Columns added by 20261119100000_goal_fitness_answers.sql and 20261120100000_goal_run_days.sql. */
-const NEW_FITNESS_COLUMNS = ["calibration_race_when", "longest_recent_run_km", "time_off", "run_days"] as const;
+/** Columns added by 20261119100000_goal_fitness_answers.sql, 20261120100000_goal_run_days.sql and 20261123100000_goal_quality_days.sql. */
+const NEW_FITNESS_COLUMNS = ["calibration_race_when", "longest_recent_run_km", "time_off", "run_days", "quality_days"] as const;
 
 function withoutNewFitnessColumns<T extends Record<string, unknown>>(row: T): Omit<T, (typeof NEW_FITNESS_COLUMNS)[number]> {
   const copy: Record<string, unknown> = { ...row };

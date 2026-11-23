@@ -14,20 +14,22 @@ export default function TrainingDays() {
   const { colors } = useTheme();
   const { answers, update } = useOnboarding();
   const runDays = answers.runDays ?? [];
-  const summary = runDaysSummary(runDays, answers.longRunDay);
+  const qualityDays = answers.qualityDays ?? [];
+  const summary = runDaysSummary(runDays, answers.longRunDay, qualityDays);
 
   return (
     <OnboardingStepLayout
       step={4}
       title="Which days will you run?"
-      subtitle="Tap the days that suit your week, then choose which of them is your long run."
+      subtitle="Tap the days that suit your week, then choose your long run and your quality run."
       onNext={() => router.push("/onboarding/health-data")}
       nextDisabled={runDays.length === 0 || !answers.longRunDay}
     >
       <RunDaysPicker
         runDays={runDays}
         longRunDay={answers.longRunDay}
-        onChange={(days, long) => update({ runDays: days, longRunDay: long, trainingDaysPerWeek: days.length || undefined })}
+        qualityDays={qualityDays}
+        onChange={(days, long, quality) => update({ runDays: days, longRunDay: long, qualityDays: quality, trainingDaysPerWeek: days.length || undefined })}
       />
       {summary && (
         <Card style={{ marginBottom: 0, gap: 4 }}>
