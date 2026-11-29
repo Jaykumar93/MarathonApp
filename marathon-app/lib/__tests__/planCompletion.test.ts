@@ -71,3 +71,29 @@ describe("swapping sessions within a week", () => {
     expect(swapWarning(hardWeek[3], hardWeek[2], hardWeek)).toMatch(/back-to-back/); // the interval moves to Wednesday, beside Tuesday's tempo
   });
 });
+
+describe("carriedSessionFields", () => {
+  it("copies what makes a finished session itself onto the new plan's row, still completed", () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    jest.doMock("../supabase", () => ({ supabase: {} }));
+    const { carriedSessionFields } = require("../data/plans");
+    const old = {
+      session_type: "easy",
+      planned_distance_meters: 5000,
+      planned_duration_seconds: 2400,
+      planned_pace_seconds_per_km: 480,
+      prep_recovery: { prep: "p", recovery: "r" },
+      interval_structure: null,
+      workout: { family: "easy", name: "Easy Run", segments: [] },
+      voice_script: null,
+      back_to_back_group: null,
+      original_session_date: null,
+      status: "completed",
+    };
+    const carried = carriedSessionFields(old);
+    expect(carried).toMatchObject({ session_type: "easy", planned_distance_meters: 5000, status: "completed" });
+    expect(carried.workout).toEqual(old.workout);
+    expect(Object.keys(carried)).not.toContain("plan_id");
+    expect(Object.keys(carried)).not.toContain("session_date");
+  });
+});

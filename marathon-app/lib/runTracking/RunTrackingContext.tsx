@@ -18,6 +18,7 @@ import {
   computeElevationGainLoss,
   computeRecentPaceSecondsPerKm,
   isPlausibleMovement,
+  acceptableAccuracyMeters,
   type RoutePoint,
   type Split,
 } from "../gpsStats";
@@ -38,15 +39,17 @@ export type RunTrackingPhase =
   | "save-error";
 
 const LOCATION_OPTIONS: Location.LocationOptions = {
-  accuracy: Location.Accuracy.Balanced,
-  timeInterval: 4000,
+  // High (GPS) accuracy and a 2 second cadence: Balanced accuracy at one fix every 4 seconds made the live
+  // pace trail the runner by many seconds and the route cut corners. More battery during a run, on purpose.
+  accuracy: Location.Accuracy.High,
+  timeInterval: 2000,
   // 5m rather than 10m - a route is only ever a straight chord between
   // consecutive points (no road-snapping, see RunMap's Polyline/gpsStats'
   // haversine distance), so a tighter distance gate captures turns more
   // faithfully instead of cutting the corner across a longer gap. Tradeoff
   // is more points per run (more battery draw, more storage) - 5m is a
   // reasonable middle ground, not the tightest possible setting.
-  distanceInterval: 5,
+  distanceInterval: 3,
 };
 
 // Short, per explicit user feedback - the prior 30s (a long silent gap
@@ -68,7 +71,9 @@ const PACE_DEVIATION_THRESHOLD_SECONDS = 15;
 // it outright, rather than trying to average/smooth it, means a genuinely
 // poor-signal stretch (deep indoors, an urban canyon) correctly shows no
 // progress instead of a fabricated one.
-const MIN_ACCEPTABLE_ACCURACY_METERS = 30;
+// (The bar itself, and when it loosens after a stretch with no accepted fix, is acceptableAccuracyMeters in gpsStats.)
+// After this long without an accepted fix the screen says it is searching for GPS instead of just freezing.
+const GPS_SEARCHING_AFTER_MS = 10_000;
 
 /** "7:42" -> "7 minutes 42 seconds" - reads far more naturally out loud than the digits-and-colon display format. */
 function speakableDuration(totalSeconds: number): string {
@@ -204,6 +209,8 @@ interface RunTrackingValue {
    * does. Null until the first fix of the run arrives.
    */
   liveCoordinate: RoutePoint | null;
+  /** The run is going but no usable GPS fix has arrived for a few seconds (cold start, tree cover, a tunnel): the screen says so instead of silently showing a frozen distance and pace. */
+  gpsSearching: boolean;
   points: RoutePoint[];
   elapsedSeconds: number;
   plannedSession: PlanSessionRow | null;
@@ -257,6 +264,17 @@ export function RunTrackingProvider({ children }: { children: React.ReactNode })
   // unfiltered, for the map to show live position even before/without a
   // point accurate enough to count toward the measured route.
   const [liveCoordinate, setLiveCoordinate] = useState<RoutePoint | null>(null);
+  // True while the run is going but no usable fix has arrived for a few seconds (see GPS_SEARCHING_AFTER_MS).
+  const [gpsSearching, setGpsSearching] = useState(false);
+  // When a fix was last accepted into the route (or the run last started/resumed): drives the "searching" state
+  // and the relaxed accuracy bar.
+  const lastAcceptedAtRef = useRef(0);
+  // After a resume the first accepted fix is not compared with the pre-pause point: the runner may have moved
+  // (or the GPS drifted) while paused, and that gap is not a plausibility question.
+  const skipPlausibilityOnceRef = useRef(false);
+  // Start and stop of location delivery run strictly one after another (see runDelivery).
+  const deliveryQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const isLocationActiveRef = useRef(false);
 
   const watchSubscription = useRef<Location.LocationSubscription | null>(null);
   const startTimeRef = useRef<number | null>(null);
@@ -405,10 +423,12 @@ export function RunTrackingProvider({ children }: { children: React.ReactNode })
       // permission prompt/countdown can never get recorded as distance.
       if (phaseRef.current !== "running") return;
 
-      if (accuracy != null && accuracy > MIN_ACCEPTABLE_ACCURACY_METERS) return;
+      if (accuracy != null && accuracy > acceptableAccuracyMeters(Date.now() - lastAcceptedAtRef.current)) return;
 
       const lastPoint = pointsRef.current[pointsRef.current.length - 1];
-      if (lastPoint && !isPlausibleMovement(lastPoint, point)) return;
+      if (lastPoint && !skipPlausibilityOnceRef.current && !isPlausibleMovement(lastPoint, point)) return;
+      skipPlausibilityOnceRef.current = false;
+      lastAcceptedAtRef.current = Date.now();
 
       const updated = [...pointsRef.current, point];
       pointsRef.current = updated;
@@ -509,7 +529,16 @@ export function RunTrackingProvider({ children }: { children: React.ReactNode })
   // context already knows firsthand, one hop further from where location
   // delivery is actually started and stopped and easy to leave out of sync
   // as phases change.
-  const startLocationDelivery = useCallback(async () => {
+  // One at a time, in the order asked: a stop that is still finishing must never land after a later start and
+  // cancel the GPS that start just opened (which left a resumed run with no fixes at all).
+  const runDelivery = useCallback((task: () => Promise<void>): Promise<void> => {
+    const next = deliveryQueueRef.current.then(task, task);
+    deliveryQueueRef.current = next.catch(() => {});
+    return next;
+  }, []);
+
+  const startLocationDeliveryNow = useCallback(async () => {
+    isLocationActiveRef.current = true;
     setIsLocationActive(true);
     // Best-effort instant seed - a fresh GPS fix can genuinely take 10-30s+
     // indoors (real satellite-acquisition time, not something this app
@@ -547,10 +576,14 @@ export function RunTrackingProvider({ children }: { children: React.ReactNode })
         setBackgroundLocationHandler(null);
       }
     }
+    watchSubscription.current?.remove();
     watchSubscription.current = await Location.watchPositionAsync(LOCATION_OPTIONS, onLocationUpdate);
   }, [onLocationUpdate]);
 
-  const stopLocationDelivery = useCallback(async () => {
+  const startLocationDelivery = useCallback(() => runDelivery(startLocationDeliveryNow), [runDelivery, startLocationDeliveryNow]);
+
+  const stopLocationDeliveryNow = useCallback(async () => {
+    isLocationActiveRef.current = false;
     setIsLocationActive(false);
     setBackgroundLocationHandler(null);
     watchSubscription.current?.remove();
@@ -565,6 +598,8 @@ export function RunTrackingProvider({ children }: { children: React.ReactNode })
     }
   }, []);
 
+  const stopLocationDelivery = useCallback(() => runDelivery(stopLocationDeliveryNow), [runDelivery, stopLocationDeliveryNow]);
+
   // Deliberately doesn't (re)start location delivery - startRun already
   // opened that subscription right after permission was granted, and it's
   // stayed open continuously through "requesting-permission"/"countdown" so
@@ -578,11 +613,19 @@ export function RunTrackingProvider({ children }: { children: React.ReactNode })
     startTimeRef.current = Date.now();
     runSegmentStartRef.current = Date.now();
     pausedAccumulatedRef.current = 0;
+    lastAcceptedAtRef.current = Date.now();
+    skipPlausibilityOnceRef.current = false;
+    setGpsSearching(false);
     setElapsedSeconds(0);
+    // Set directly as well as through state: the fixes already flowing in must count from this moment, not
+    // from whenever the effect that mirrors `phase` into phaseRef next runs.
+    phaseRef.current = "running";
     setPhase("running");
     speakStatus(voiceScriptRef.current?.countdownGo ?? "Run started.");
 
     tickRef.current = setInterval(() => {
+      const running = phaseRef.current === "running";
+      setGpsSearching(running && Date.now() - lastAcceptedAtRef.current > GPS_SEARCHING_AFTER_MS);
       if (runSegmentStartRef.current == null) return;
       setElapsedSeconds(pausedAccumulatedRef.current + (Date.now() - runSegmentStartRef.current) / 1000);
     }, 1000);
@@ -685,16 +728,24 @@ export function RunTrackingProvider({ children }: { children: React.ReactNode })
       pausedAccumulatedRef.current += (Date.now() - runSegmentStartRef.current) / 1000;
       runSegmentStartRef.current = null;
     }
-    await stopLocationDelivery();
+    // The GPS deliberately stays on while paused: onLocationUpdate ignores fixes unless the phase is "running",
+    // so nothing is recorded, but resuming finds a warm fix at once instead of a cold start that took minutes
+    // to settle (the distance and pace sat frozen after resume).
+    phaseRef.current = "paused";
+    setGpsSearching(false);
     setPhase("paused");
     speakStatus("Run paused.");
-  }, [speakStatus, stopLocationDelivery]);
+  }, [speakStatus]);
 
   const resume = useCallback(async () => {
     runSegmentStartRef.current = Date.now();
+    lastAcceptedAtRef.current = Date.now();
+    skipPlausibilityOnceRef.current = true;
+    phaseRef.current = "running";
     setPhase("running");
     speakStatus("Run resumed.");
-    await startLocationDelivery();
+    // Normally already running (see pause); only reopened if the OS or an error closed it meanwhile.
+    if (!watchSubscription.current && !isLocationActiveRef.current) await startLocationDelivery();
   }, [speakStatus, startLocationDelivery]);
 
   const stop = useCallback(async () => {
@@ -703,6 +754,7 @@ export function RunTrackingProvider({ children }: { children: React.ReactNode })
       pausedAccumulatedRef.current += (Date.now() - runSegmentStartRef.current) / 1000;
       runSegmentStartRef.current = null;
     }
+    setGpsSearching(false);
     await stopLocationDelivery();
     dismissRunStatusNotification();
 
@@ -803,6 +855,7 @@ export function RunTrackingProvider({ children }: { children: React.ReactNode })
         countdownNumber,
         isLocationActive,
         liveCoordinate,
+        gpsSearching,
         points,
         elapsedSeconds,
         plannedSession,

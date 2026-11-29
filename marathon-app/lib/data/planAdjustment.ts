@@ -7,7 +7,7 @@ import {
 } from "../planEngine";
 import { loadHistoricalContext } from "./fitnessProfile";
 import { getActivitiesInRange } from "./activities";
-import { supersedePlan, createPlanWithSessions, recordAdjustmentPrompted, recordAdjustmentDeclined } from "./plans";
+import { replacePlan, recordAdjustmentPrompted, recordAdjustmentDeclined } from "./plans";
 import type { PlanRow, PlanSessionRow } from "./plans";
 import type { GoalRow } from "./goals";
 import { todayIso, addDaysIso } from "./usePlanData";
@@ -95,6 +95,5 @@ export async function applyMissedRunAdjustment(userId: string, goal: GoalRow, pl
     throw new Error("Couldn't adjust your plan - not enough time left before race day.");
   }
 
-  await supersedePlan(plan.id);
-  await createPlanWithSessions(userId, goal.id, result.plan);
+  await replacePlan(userId, goal.id, plan.id, result.plan);
 }

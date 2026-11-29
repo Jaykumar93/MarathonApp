@@ -61,6 +61,19 @@ export function isPlausibleMovement(a: RoutePoint, b: RoutePoint): boolean {
   return haversineDistanceMeters(a, b) / seconds <= MAX_PLAUSIBLE_SPEED_METERS_PER_SECOND;
 }
 
+const NORMAL_ACCURACY_LIMIT_METERS = 30;
+const RELAXED_ACCURACY_LIMIT_METERS = 50;
+const RELAX_AFTER_MS = 15_000;
+
+/**
+ * The worst GPS accuracy (metres) a fix may report and still count. 30 normally; once nothing has been
+ * accepted for 15 seconds (a cold GPS after a pause, tree cover) it loosens to 50 so the route recovers
+ * instead of staying frozen, and it tightens again after the next accepted fix.
+ */
+export function acceptableAccuracyMeters(msSinceLastAccepted: number): number {
+  return msSinceLastAccepted > RELAX_AFTER_MS ? RELAXED_ACCURACY_LIMIT_METERS : NORMAL_ACCURACY_LIMIT_METERS;
+}
+
 /** Sum of consecutive-point distances along the whole route, in meters. */
 export function computeRouteDistanceMeters(points: RoutePoint[]): number {
   let total = 0;
@@ -145,6 +158,37 @@ export function computeAveragePaceSecondsPerKm(distanceMeters: number, durationS
   if (distanceMeters <= 0) return null;
   const paceSecondsPerKm = durationSeconds / (distanceMeters / 1000);
   return paceSecondsPerKm <= MAX_MEANINGFUL_PACE_SECONDS_PER_KM ? paceSecondsPerKm : null;
+}
+
+/** The live pace looks at roughly this many seconds of the route: short enough to follow a change in effort, long enough that GPS jitter averages out. */
+export const LIVE_PACE_WINDOW_SECONDS = 20;
+/** When the runner is slow (or the fixes sparse) and the short window covers less than this, it widens, up to the longer window below. */
+const LIVE_PACE_MIN_DISTANCE_METERS = 25;
+const LIVE_PACE_MAX_WINDOW_SECONDS = 45;
+
+/**
+ * The pace shown live while running. It follows a change of effort within seconds: a 20 second window
+ * (the old 60 second one lagged by half a minute), widened only when too little ground was covered in it to
+ * trust (a slow jog, a stop, a poor-signal stretch), and null when the runner is effectively standing still.
+ */
+export function computeLivePaceSecondsPerKm(points: RoutePoint[]): number | null {
+  if (points.length < 2) return null;
+  const latest = points[points.length - 1];
+  const paceOver = (windowSeconds: number) => {
+    const cutoff = latest.timestamp - windowSeconds * 1000;
+    let start = points.length - 1;
+    while (start > 0 && points[start - 1].timestamp >= cutoff) start--;
+    // One fix just before the window gives the first step its true start.
+    if (start > 0) start--;
+    const windowPoints = points.slice(start);
+    if (windowPoints.length < 2) return { distance: 0, pace: null as number | null };
+    const distance = computeRouteDistanceMeters(windowPoints);
+    const seconds = (windowPoints[windowPoints.length - 1].timestamp - windowPoints[0].timestamp) / 1000;
+    return { distance, pace: computeAveragePaceSecondsPerKm(distance, seconds) };
+  };
+  const short = paceOver(LIVE_PACE_WINDOW_SECONDS);
+  if (short.distance >= LIVE_PACE_MIN_DISTANCE_METERS && short.pace !== null) return short.pace;
+  return paceOver(LIVE_PACE_MAX_WINDOW_SECONDS).pace;
 }
 
 /**

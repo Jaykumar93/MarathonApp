@@ -45,7 +45,8 @@ export function PhotoPicker({ userId, photos, onChange, variant = "light" }: Pho
       mediaTypes: ["images"],
       allowsMultipleSelection: remaining > 1,
       selectionLimit: remaining,
-      quality: 0.7,
+      // 1 keeps the original (the picker's default is a heavily compressed 0.2): this is the picture on the shareable run card.
+      quality: 1,
     });
     if (result.canceled || result.assets.length === 0) return;
 

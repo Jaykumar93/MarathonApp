@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "com.jaykumar093.stryde",
-      "versionCode": 6,
+      "versionCode": 8,
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "backgroundColor": "#0F1220",

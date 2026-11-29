@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { PixelRatio, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { PressableScale as Pressable } from "../components/ui/PressableScale";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -38,6 +38,17 @@ const EXPORT_MIME: Record<ExportFormat, string> = {
   gpx: "application/gpx+xml",
   tcx: "application/vnd.garmin.tcx+xml",
 };
+
+/**
+ * The card is designed at 288 x 512, but a screenshot library can only resample a view it captured at its
+ * own pixel size, and stretching that up to 1080 x 1920 blurs every edge (text, route, photo). So the view that
+ * is captured is laid out at the export size itself (1080 x 1920 device pixels), with the card scaled up inside
+ * it (vector text and the route are redrawn sharp, a photo is drawn from its full resolution), and the whole
+ * thing scaled back down for the on-screen preview. Web captures at the card's own size, as before.
+ */
+const EXPORT_SCALE = Platform.OS === "web" ? 1 : SHARE_EXPORT_WIDTH / PixelRatio.get() / SHARE_CARD_WIDTH;
+const CAPTURE_WIDTH = SHARE_CARD_WIDTH * EXPORT_SCALE;
+const CAPTURE_HEIGHT = SHARE_CARD_HEIGHT * EXPORT_SCALE;
 
 function formatDateShort(iso: string): string {
   const d = new Date(iso + "T00:00:00Z");
@@ -86,6 +97,8 @@ export default function ShareRun() {
   const [shareAvailable, setShareAvailable] = useState(true);
   const [exporting, setExporting] = useState<ExportFormat | null>(null);
   const viewShotRef = useRef<ViewShotRef>(null);
+  // Web only: the card's own element, captured directly (see captureCard).
+  const webCardRef = useRef<View>(null);
 
   useEffect(() => {
     if (!id) return;
@@ -109,11 +122,28 @@ export default function ShareRun() {
     setTimeout(() => setNotice((current) => (current === message ? null : current)), 3500);
   }
 
+  /**
+   * The card as a 1080 x 1920 PNG. On a phone the view that is captured is already laid out at that size (see
+   * EXPORT_SCALE). On web the library renders the card at its small size and stretches the result, which blurs
+   * it, so the card's element is rendered by html2canvas directly at 3.75x instead.
+   */
+  async function captureCard(): Promise<string> {
+    if (Platform.OS === "web") {
+      const node = webCardRef.current as unknown as HTMLElement | null;
+      if (!node) throw new Error("The card is not ready yet.");
+      const { default: html2canvas } = await import("html2canvas");
+      const canvas = await html2canvas(node, { scale: SHARE_EXPORT_WIDTH / SHARE_CARD_WIDTH, useCORS: true, backgroundColor: null });
+      return canvas.toDataURL("image/png");
+    }
+    if (!viewShotRef.current) throw new Error("The card is not ready yet.");
+    return viewShotRef.current.capture();
+  }
+
   async function handleShare() {
-    if (!viewShotRef.current) return;
+    if (!viewShotRef.current && Platform.OS !== "web") return;
     setSharing(true);
     try {
-      const uri = await viewShotRef.current.capture();
+      const uri = await captureCard();
       await Sharing.shareAsync(uri, { mimeType: "image/png", dialogTitle: "Share your run" });
     } finally {
       setSharing(false);
@@ -121,11 +151,11 @@ export default function ShareRun() {
   }
 
   async function handleDownload() {
-    if (!viewShotRef.current || !activity) return;
+    if ((!viewShotRef.current && Platform.OS !== "web") || !activity) return;
     setDownloading(true);
     try {
-      const uri = await viewShotRef.current.capture();
-      const filename = `cursus-${template}-${activity.start_time.slice(0, 10)}-${Date.now()}.png`;
+      const uri = await captureCard();
+      const filename = `cursus-${template}-${activity.start_time.slice(0, 10)}-${Date.now()}-hd.png`; // "-hd": a download from the sharp 1080 x 1920 capture, so an older one is easy to tell apart
       const saved = await saveImageToDevice(uri, filename);
       if (saved) showNotice("Saved - find it in the folder you picked.");
     } catch {
@@ -240,6 +270,13 @@ export default function ShareRun() {
               <Rect x={0} y={0} width={SHARE_CARD_WIDTH} height={SHARE_CARD_HEIGHT} fill="url(#checker)" />
             </Svg>
           </View>
+          <View
+            style={
+              EXPORT_SCALE === 1
+                ? undefined
+                : { width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT, transform: [{ scale: 1 / EXPORT_SCALE }], transformOrigin: "top left" }
+            }
+          >
           <ViewShot
             ref={viewShotRef}
             options={{
@@ -249,8 +286,17 @@ export default function ShareRun() {
               height: SHARE_EXPORT_HEIGHT,
               result: Platform.OS === "web" ? "data-uri" : "tmpfile",
             }}
-            style={styles.captureBox}
+            style={[styles.captureBox, { width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT }]}
           >
+            <View
+              ref={webCardRef}
+              collapsable={false}
+              style={
+                EXPORT_SCALE === 1
+                  ? { width: SHARE_CARD_WIDTH, height: SHARE_CARD_HEIGHT }
+                  : { width: SHARE_CARD_WIDTH, height: SHARE_CARD_HEIGHT, transform: [{ scale: EXPORT_SCALE }], transformOrigin: "top left" }
+              }
+            >
             <ScrollView
               horizontal
               pagingEnabled
@@ -263,7 +309,9 @@ export default function ShareRun() {
                 </View>
               ))}
             </ScrollView>
+            </View>
           </ViewShot>
+          </View>
         </View>
 
         <View style={styles.dotsRow}>

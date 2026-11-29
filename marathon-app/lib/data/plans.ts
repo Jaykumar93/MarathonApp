@@ -93,6 +93,68 @@ export async function createPlanWithSessions(
   return planRow as PlanRow;
 }
 
+/** The parts of a finished session that move onto the new plan's row for the same day when a plan is replaced. */
+export function carriedSessionFields(old: PlanSessionRow) {
+  return {
+    session_type: old.session_type,
+    planned_distance_meters: old.planned_distance_meters,
+    planned_duration_seconds: old.planned_duration_seconds,
+    planned_pace_seconds_per_km: old.planned_pace_seconds_per_km,
+    prep_recovery: old.prep_recovery,
+    interval_structure: old.interval_structure,
+    workout: old.workout ?? null,
+    voice_script: old.voice_script,
+    back_to_back_group: old.back_to_back_group,
+    original_session_date: old.original_session_date,
+    status: "completed" as const,
+  };
+}
+
+/**
+ * Replaces a goal's plan with a regenerated one (Edit plan, or an accepted adjustment) WITHOUT losing the
+ * work already done. Every session the runner completed on or after the new plan's first day (most often
+ * today's run, done before they edited the plan) would otherwise vanish: the new plan has its own, pending
+ * row for that day, and the history view only shows superseded days strictly before the new plan starts.
+ * So each completed session is carried onto the new plan's row for its date, still completed, and the run
+ * logged against it is re-linked to that row.
+ */
+export async function replacePlan(userId: string, goalId: string, oldPlanId: string, plan: GeneratedPlan): Promise<PlanRow> {
+  const firstDate = plan.sessions.reduce((min, s) => (s.sessionDate < min ? s.sessionDate : min), plan.sessions[0]?.sessionDate ?? plan.startDate);
+
+  const { data: done, error: doneError } = await supabase
+    .from("plan_sessions")
+    .select("*")
+    .eq("plan_id", oldPlanId)
+    .eq("status", "completed")
+    .gte("session_date", firstDate);
+  if (doneError) throw doneError;
+
+  await supersedePlan(oldPlanId);
+  const created = await createPlanWithSessions(userId, goalId, plan);
+
+  for (const old of (done ?? []) as PlanSessionRow[]) {
+    const { data: row, error: rowError } = await supabase
+      .from("plan_sessions")
+      .select("id")
+      .eq("plan_id", created.id)
+      .eq("session_date", old.session_date)
+      .maybeSingle();
+    if (rowError) throw rowError;
+    if (!row) continue; // the new plan has no day there: the history view shows it
+
+    const { error: updateError } = await supabase.from("plan_sessions").update(carriedSessionFields(old)).eq("id", row.id);
+    if (updateError) throw updateError;
+
+    const { error: relinkError } = await supabase
+      .from("activities")
+      .update({ plan_id: created.id, plan_session_id: row.id })
+      .eq("plan_session_id", old.id);
+    if (relinkError) throw relinkError;
+  }
+
+  return created;
+}
+
 /**
  * Soft-deletes a plan without touching its goal - used by "Edit plan" to
  * retire the current plan before generating a replacement. Distinct from

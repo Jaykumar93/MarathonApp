@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getPlanSessionById, type PlanSessionRow } from "../lib/data/plans";
 import { todayIso } from "../lib/data/usePlanData";
 import { COUNTDOWN_SECONDS, useRunTracking } from "../lib/runTracking/RunTrackingContext";
-import { computeRouteDistanceMeters, computeRecentPaceSecondsPerKm, computeAveragePaceSecondsPerKm } from "../lib/gpsStats";
+import { computeRouteDistanceMeters, computeLivePaceSecondsPerKm, computeAveragePaceSecondsPerKm } from "../lib/gpsStats";
 import { getCurrentLeg } from "../lib/intervalProgress";
 import { buildFallbackVoiceScript, type RunVoiceScript } from "../lib/runTracking/voiceScriptFallback";
 import { getOrGenerateVoiceScript } from "../lib/runTracking/voiceScript";
@@ -405,7 +405,7 @@ function ActiveRunScreen() {
 
   const distanceMeters = computeRouteDistanceMeters(rt.points);
   const distanceKm = distanceMeters / 1000;
-  const currentPace = computeRecentPaceSecondsPerKm(rt.points, 60);
+  const currentPace = computeLivePaceSecondsPerKm(rt.points);
   const averagePace = computeAveragePaceSecondsPerKm(distanceMeters, rt.elapsedSeconds);
   const targetPaceSecondsPerKm = rt.plannedSession?.planned_pace_seconds_per_km ?? null;
   const paceDeltaSecondsPerKm = currentPace != null && targetPaceSecondsPerKm ? currentPace - targetPaceSecondsPerKm : null;
@@ -430,6 +430,12 @@ function ActiveRunScreen() {
 
       <BackButton onPress={goBack} top={backTop} />
       <MuteButton muted={rt.coachMuted} onPress={rt.toggleCoachMute} top={backTop} />
+
+      {rt.gpsSearching && rt.phase === "running" && (
+        <View style={[styles.reachedBanner, { top: backTop + 56 }]} accessibilityLiveRegion="polite">
+          <Text style={styles.reachedText}>Searching for GPS… distance and pace will pick up as soon as the signal does.</Text>
+        </View>
+      )}
 
       {plannedMeters > 0 && distanceMeters >= plannedMeters && (
         <View style={[styles.reachedBanner, { top: backTop + 56 }]} accessibilityLiveRegion="polite">

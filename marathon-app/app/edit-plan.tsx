@@ -5,7 +5,7 @@ import { useRouter } from "expo-router";
 import { useAuth } from "../lib/auth/AuthContext";
 import { todayIso, useActivePlanData } from "../lib/data/usePlanData";
 import { updateGoal, updateRaceLocation, type CreateGoalInput } from "../lib/data/goals";
-import { supersedePlan, createPlanWithSessions } from "../lib/data/plans";
+import { replacePlan } from "../lib/data/plans";
 import {
   hasUsableLoggedVolume,
   estimateReadiness,
@@ -309,8 +309,8 @@ export default function EditPlan() {
     setError(null);
     try {
       await updateGoal(goal.id, goalInput as CreateGoalInput);
-      await supersedePlan(plan.id);
-      await createPlanWithSessions(session.user.id, goal.id, preview.plan);
+      // Keeps anything already run (today's run, done before the edit) on the new plan.
+      await replacePlan(session.user.id, goal.id, plan.id, preview.plan);
       await reload();
       await refreshActiveGoal();
       goBack();

@@ -5,9 +5,20 @@ import {
   computeElevationGainLoss,
   computeAveragePaceSecondsPerKm,
   computeRecentPaceSecondsPerKm,
+  computeLivePaceSecondsPerKm,
   isPlausibleMovement,
+  acceptableAccuracyMeters,
   type RoutePoint,
 } from "../gpsStats";
+
+describe("acceptableAccuracyMeters", () => {
+  it("is 30 m normally, loosens to 50 m once no fix has been accepted for over 15 s, and tightens again after one", () => {
+    expect(acceptableAccuracyMeters(0)).toBe(30);
+    expect(acceptableAccuracyMeters(15_000)).toBe(30);
+    expect(acceptableAccuracyMeters(15_001)).toBe(50);
+    expect(acceptableAccuracyMeters(10 * 60_000)).toBe(50);
+  });
+});
 
 const EARTH_RADIUS_METERS = 6371000;
 
@@ -156,5 +167,37 @@ describe("isPlausibleMovement", () => {
     const p: RoutePoint = { lat: 0, lng: 0, timestamp: 1000 };
     expect(isPlausibleMovement(p, { ...p, timestamp: 1000 })).toBe(false);
     expect(isPlausibleMovement(p, { ...p, timestamp: 500 })).toBe(false);
+  });
+});
+
+describe("computeLivePaceSecondsPerKm", () => {
+  // A fix every 2 seconds, like the tracker now records.
+  const steady = (metersPerSecond: number, seconds: number, startMeters = 0, startSeconds = 0): RoutePoint[] =>
+    Array.from({ length: Math.floor(seconds / 2) + 1 }, (_, i) => {
+      const t = i * 2;
+      const meters = startMeters + metersPerSecond * t;
+      return { lat: ((meters / EARTH_RADIUS_METERS) * 180) / Math.PI, lng: 0, timestamp: (startSeconds + t) * 1000 };
+    });
+
+  it("follows a change of effort within about twenty seconds (the old 60 second window lagged by half a minute)", () => {
+    const slow = steady(3, 120); // 5:33/km for two minutes
+    const lastMeters = 3 * 120;
+    const fast = steady(4, 20, lastMeters, 120).slice(1); // then 4:10/km for 20 s
+    const route = [...slow, ...fast];
+    const live = computeLivePaceSecondsPerKm(route)!;
+    const old = computeRecentPaceSecondsPerKm(route, 60)!;
+    expect(live).toBeLessThan(270); // already near the new 250 s/km
+    expect(old).toBeGreaterThan(live + 15); // the 60 s window was still far behind
+  });
+
+  it("reads a steady pace correctly", () => {
+    expect(computeLivePaceSecondsPerKm(steady(3.2, 90))!).toBeCloseTo(1000 / 3.2, 0);
+  });
+
+  it("widens the window for a slow jog rather than reading noise, and returns null when standing still", () => {
+    expect(computeLivePaceSecondsPerKm(steady(1.1, 60))).not.toBeNull(); // 15 m in 20 s is too little: uses the wider window
+    const still = Array.from({ length: 30 }, (_, i) => ({ lat: 0, lng: 0, timestamp: i * 2000 }));
+    expect(computeLivePaceSecondsPerKm(still)).toBeNull();
+    expect(computeLivePaceSecondsPerKm([])).toBeNull();
   });
 });

@@ -152,6 +152,27 @@ Like the long-run day, the runner now chooses which of their run days hold the q
 - **Tests**: `runDays.test.ts` (placement on chosen days, two quality days, ignored invalid days, a generated plan, unchanged without a choice, the helpers). Whole suite green, `tsc` clean.
 - **Not seen running**: the browser pane would not open the local preview this time, so the new row was not checked visually (it is in the dev gallery).
 
+## 3l. Live pace that keeps up, and a sharp share image (added 2026-11-24, from the user's first real run)
+
+**Live pace delay.** Three causes: the current pace averaged the last 60 seconds (so it trailed a change of effort by about half a minute), GPS ran at Balanced accuracy with a fix at most every 4 seconds, and a fix was kept only after 5 m. Now: `computeLivePaceSecondsPerKm` reads a 20 second window (widened to 45 s only when under 25 m was covered in it, null when standing still), and tracking uses High accuracy, a 2 second cadence and a 3 m distance gate. More battery during a run, on purpose. Tests in `gpsStats.test.ts`. The km announcements keep their longer window.
+
+**Blurry share image.** Two causes. (1) The card was drawn at 288 x 512 and captured at 1080 x 1920; react-native-view-shot captures the view at its own pixel size and then resamples the bitmap to the requested size (`Bitmap.createScaledBitmap` on Android), which blurs text, the route and the photo alike. The captured view is now laid out at the export size itself (1080 device pixels wide), with the card scaled up inside it and the whole thing scaled back down for the preview. (2) The photo picker used the library's default quality (0.2, heavy compression); it now uses 1 (the original). Web is unchanged. **Not verified on a device**: the change affects native rendering and needs a build to check (a shared image should read 1080 x 1920 and be sharp).
+
+## 3m. Pause and resume no longer freeze distance and pace (added 2026-11-26)
+
+**Symptom.** After pausing and resuming mid-run, the timer kept going but distance and pace stayed frozen for about 10 minutes. The saved route confirmed it: 153 normal points, then 4 points across about 13 minutes with accuracy 23 to 30 m, while the runner covered real ground.
+
+**Cause.** Pause stopped the GPS (and the Android foreground service) and resume restarted it cold. The cold GPS reported fixes just around the 30 m accuracy bar, which were silently dropped, so nothing showed. Start and stop were also not ordered, so a late stop could cancel a fresh start.
+
+**Fix** (`lib/runTracking/RunTrackingContext.tsx`, `lib/gpsStats.ts`, `app/active-run.tsx`):
+- The GPS stays on during a pause; fixes are ignored unless the phase is "running", so resume finds a warm fix.
+- Starting and stopping location delivery run one at a time, in order.
+- `acceptableAccuracyMeters`: 30 m normally, 50 m once nothing has been accepted for over 15 s.
+- The first accepted fix after a resume skips the plausibility check against the pre-pause point.
+- `gpsSearching`: after 10 s with no accepted fix while running, the screen shows "Searching for GPS…".
+
+Needs a new build (versionCode 8). Not yet checked on a device.
+
 ## 4. Deviations from the design
 
 - **Health data stays at step 5**, not step 2. Choosing a source in onboarding only records a preference (nothing is imported there), so it cannot pre-fill anything. Pre-filling uses runs already logged. This is the smaller alternative named in D5.
